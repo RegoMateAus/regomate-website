@@ -11,6 +11,8 @@ npm test
 npm audit --audit-level=high
 ```
 
+The lockfile refresh on 12 December 2026 patches the compatible transitive dependencies. A targeted `css-what: 8.1.0` override removes the remaining selector-parser advisories in Cheerio's build graph; Cheerio currently pins an older major. Node 24 supports this module, the existing build/form tests pass, and the dependency-only change produced byte-identical output for all 30 public build files. Reassess the override when Cheerio updates its dependency range.
+
 Netlify must publish `dist`, using the committed `netlify.toml`. Never publish the repository root. The backend lives in the separate private `regomate-backend` repository.
 
 ## Configuration
@@ -30,3 +32,5 @@ Deploy previews use separate `PREVIEW_API_URL`, `PREVIEW_SUPABASE_URL`, `PREVIEW
 An administrator signs in with an individual Supabase account; the backend requires server-managed `app_metadata.role=regomate_admin`. Never grant this role through browser-editable `user_metadata`. Existing shared credentials in Git history must be retired and rotated wherever reused.
 
 The business domain transfer and mail-provider setup are pending. Keep the release closed until support, login and billing messages reach the correct inboxes.
+
+The administrator's Dispatch tab depends on the backend's `launch_printing_and_dispatch` migration and new admin endpoints. It shows actual queued address/sticker payloads and their shared packing reference, then asks the administrator to confirm physical prints before recording posting. It contains no sample orders, sends no dispatch emails and does not initiate reprints. Install and rehearse the matching backend before publishing this version.

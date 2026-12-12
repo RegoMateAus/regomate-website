@@ -393,6 +393,7 @@
     <div class="tab" onclick="showTab('subscribers',this)">Subscribers</div>
     <div class="tab" onclick="showTab('vehicles',this)">Vehicles</div>
     <div class="tab" onclick="showTab('orders',this)">Orders</div>
+    <div class="tab" onclick="showTab('dispatch',this)">Dispatch</div>
     <div class="tab" onclick="showTab('sms',this)">SMS Log</div>
   </nav>
 
@@ -523,6 +524,13 @@
       </div>
     </div>
 
+    <div class="panel" id="panel-dispatch">
+      <div class="table-header"><h2>Dispatch</h2></div>
+      <p>Match each address label and sticker by its packing reference. Confirm the physical prints before marking an order posted. This list shows the latest 100 paid orders.</p>
+      <p id="dispatch-feedback" role="status" aria-live="polite"></p>
+      <div class="table-wrap"><table><thead><tr><th>Reference</th><th>Address</th><th>Stickers</th><th>Status</th><th>Actions</th></tr></thead><tbody id="dispatch-body"></tbody></table></div>
+    </div>
+
     <!-- SMS Log -->
     <div class="panel" id="panel-sms">
       <div class="table-header">
@@ -608,6 +616,7 @@ function escapeHTML(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':
       renderVehicles(safe(vehicles));
       renderOrders(safe(orders));
       renderSMS(safe(smsLog));
+      await loadDispatch();
 
       document.getElementById('last-updated').textContent =
         `Last updated: ${new Date().toLocaleTimeString('en-AU')}`;
@@ -700,6 +709,36 @@ function escapeHTML(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':
       <td class="mono" style="font-size:11px">${s.gateway_id?.slice(0,16) || '—'}</td>
       <td class="mono">${fmt(s.created_at)}</td>
     </tr>`).join('');
+  }
+
+  async function adminRequest(path,method='GET'){
+    const {data:{session}}=await sb.auth.getSession();if(!session)throw new Error('Sign in required');
+    const response=await fetch(RM_CONFIG.apiUrl+'/admin'+path,{method,headers:{Authorization:'Bearer '+session.access_token}});
+    const result=await response.json();if(!response.ok)throw new Error(result.error||'Dispatch is unavailable');return result;
+  }
+  async function loadDispatch(){
+    const feedback=document.getElementById('dispatch-feedback'),body=document.getElementById('dispatch-body');
+    try{
+      const {orders}=await adminRequest('/dispatch');body.replaceChildren();
+      if(!orders.length){feedback.textContent='No paid orders in the dispatch list.';return;}
+      feedback.textContent='Check all physical labels and stickers before confirming.';
+      for(const order of orders){
+        const row=document.createElement('tr'),address=order.address;
+        const cells=[order.match_code||'Reference pending',address?[address.firstName+' '+address.lastName,address.streetNo+' '+address.streetName,address.suburb+' '+address.addrState+' '+address.postcode].join('\n'):'Address pending',order.stickers.map(s=>s.firstName+' / '+s.plate+' / '+s.rmNumber).join('\n'),order.posted_at?'Posted':order.printed_at?'Physical prints confirmed':order.complete?'Accepted by printers; check physical output':order.status==='needs_review'?'Needs review':'Waiting for printing'];
+        for(const value of cells){const cell=document.createElement('td');cell.textContent=value;cell.style.whiteSpace='pre-line';row.append(cell);}
+        const actions=document.createElement('td');
+        if(order.complete && order.status==='fulfilled' && !order.posted_at){
+          const button=document.createElement('button'),stage=order.printed_at?'posted':'printed';
+          button.textContent=stage==='printed'?'Confirm physical prints':'Mark posted';
+          button.addEventListener('click',async()=>{
+            const message=stage==='printed'?'Have you checked the address label and every sticker for '+order.match_code+'?':'Has the matched order '+order.match_code+' been posted?';
+            if(!window.confirm(message))return;button.disabled=true;
+            try{await adminRequest('/dispatch/'+encodeURIComponent(order.id)+'/'+stage,'POST');await loadDispatch();}catch(error){feedback.textContent=error.message;button.disabled=false;}
+          });actions.append(button);
+        }
+        row.append(actions);body.append(row);
+      }
+    }catch(error){body.replaceChildren();feedback.textContent=error.message;}
   }
 
   // Auto-refresh every 60 seconds

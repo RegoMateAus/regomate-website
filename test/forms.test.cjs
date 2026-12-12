@@ -33,3 +33,23 @@ test('an account API failure keeps a visible error and permits a later retry',as
  let callback,scheduled,requests=0;const dom=page('account',w=>{w.supabase={createClient:()=>({auth:{onAuthStateChange:fn=>{callback=fn;}}})};w.Stripe=()=>({});w.setTimeout=fn=>{scheduled=fn;return 1;};w.fetch=async()=>{requests++;return {ok:false};};w.console.error=()=>{};});
  try{const session={access_token:'synthetic',user:{email:'owner@example.test'}};callback('SIGNED_IN',session);await scheduled();assert.match(dom.window.document.getElementById('loading').textContent,/Could not load/);assert.notEqual(dom.window.document.getElementById('loading').style.display,'none');callback('SIGNED_IN',session);await scheduled();assert.equal(requests,2);}finally{dom.window.close();}
 });
+test('dispatch shows the shared reference safely and requires physical confirmation before posting',async()=>{
+ const requests=[];let confirmed=false,posted=false,allow=false;
+ const dom=page('admin',w=>{
+  w.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{access_token:'synthetic'}}})}})};
+  w.confirm=()=>allow;
+  w.fetch=async(url,options={})=>{
+   requests.push({url,...options});
+   if(options.method==='POST'){if(url.endsWith('/printed'))confirmed=true;else if(url.endsWith('/posted'))posted=true;return {ok:true,json:async()=>({ok:true})};}
+   const data=url.endsWith('/dispatch')?{orders:[{id:'00000000-0000-0000-0000-000000000001',match_code:'RM-000001',status:'fulfilled',complete:true,printed_at:confirmed?'2030-01-01':null,posted_at:posted?'2030-01-02':null,address:{firstName:'<img src=x onerror=alert(1)>',lastName:'Example',streetNo:'2/38',streetName:'Test St',suburb:'Brisbane',addrState:'QLD',postcode:'4000'},stickers:[{firstName:'TEST',plate:'TEST01',rmNumber:'RM-000001'}]}]}:{subscribers:[],vehicles:[],orders:[],smsLog:[]};
+   return {ok:true,json:async()=>data};
+  };
+ });
+ try{
+  await new Promise(setImmediate);const w=dom.window,d=w.document,body=d.getElementById('dispatch-body');
+  assert.match(body.textContent,/RM-000001/);assert.equal(body.querySelector('img'),null);assert.match(body.textContent,/check physical output/);
+  body.querySelector('button').click();await new Promise(setImmediate);assert.equal(requests.some(r=>r.method==='POST'),false);
+  allow=true;body.querySelector('button').click();await new Promise(setImmediate);assert.equal(confirmed,true);assert.match(body.textContent,/Physical prints confirmed/);assert.equal(body.querySelector('button').textContent,'Mark posted');
+  body.querySelector('button').click();await new Promise(setImmediate);assert.equal(posted,true);assert.match(body.textContent,/Posted/);assert.equal(body.querySelector('button'),null);
+ }finally{dom.window.close();}
+});
