@@ -31,6 +31,6 @@ Deploy previews use separate `PREVIEW_API_URL`, `PREVIEW_SUPABASE_URL`, `PREVIEW
 
 An administrator signs in with an individual Supabase account; the backend requires server-managed `app_metadata.role=regomate_admin`. Never grant this role through browser-editable `user_metadata`. Existing shared credentials in Git history must be retired and rotated wherever reused.
 
-The business domain transfer and mail-provider setup are pending. Keep the release closed until support, login and billing messages reach the correct inboxes.
+The RegoMate-owned support SMTP setup is saved in production, and its approved reset delivery passed SPF/DKIM/DMARC checks, initially in Yahoo Spam. The versioned [account-email templates](email-templates/README.md) passed three approved Gmail inbox/link tests only in isolated staging; production templates remain unchanged. They are excluded from the public build and require a separate Supabase configuration step. Keep the release closed until payment, advance billing notices and the remaining printer/provider rehearsal pass. General inbox placement is still unverified.
 
 The administrator's Dispatch tab depends on the backend's `launch_printing_and_dispatch` migration and new admin endpoints. It shows actual queued address/sticker payloads and their shared packing reference, then asks the administrator to confirm physical prints before recording posting. It contains no sample orders, sends no dispatch emails and does not initiate reprints. Install and rehearse the matching backend before publishing this version.
