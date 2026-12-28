@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cheerio=require('cheerio'),vm=require('node:vm');
 const ROOT=path.resolve(__dirname,'..'),DIST=path.join(ROOT,'dist');
-const config={apiUrl:process.env.API_URL||'https://regomate-backend-production.up.railway.app',supabaseUrl:process.env.SUPABASE_PUBLIC_URL||'https://njchkgyorcwmkvdpzxue.supabase.co',supabaseKey:process.env.SUPABASE_PUBLIC_KEY||'',stripeKey:process.env.STRIPE_PUBLIC_KEY||''};
+const config={apiUrl:process.env.API_URL||'https://regomate-backend-production.up.railway.app',supabaseUrl:process.env.SUPABASE_PUBLIC_URL||'https://njchkgyorcwmkvdpzxue.supabase.co',supabaseKey:process.env.SUPABASE_PUBLIC_KEY||'',stripeKey:process.env.STRIPE_PUBLIC_KEY||'',isPreview:Boolean(process.env.CONTEXT&&process.env.CONTEXT!=='production')};
 if(process.env.CONTEXT==='production' && (!config.supabaseKey || !config.stripeKey))throw new Error('Production requires verified Supabase and Stripe publishable keys.');
 if(process.env.CONTEXT && process.env.CONTEXT!=='production'){
  config.apiUrl=process.env.PREVIEW_API_URL||'https://preview-unconfigured.invalid';

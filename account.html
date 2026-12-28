@@ -22,10 +22,11 @@ nav{display:flex;align-items:center;justify-content:space-between;padding:0 2.5r
 /* HERO */
 .acct-hero{background:linear-gradient(135deg,#0f1f3d 0%,#0a1628 100%);border-bottom:1px solid rgba(255,255,255,0.07);padding:2.5rem 3rem;}
 .acct-hero-inner{max-width:1100px;margin:0 auto;display:flex;align-items:center;justify-content:space-between;gap:2rem;flex-wrap:wrap;}
-.acct-profile{display:flex;align-items:center;gap:1.25rem;}
+.acct-profile{display:flex;align-items:center;gap:1.25rem;min-width:0;max-width:100%;}
+.acct-profile>div:last-child{min-width:0;}
 .acct-avatar{width:64px;height:64px;border-radius:50%;background:rgba(232,160,32,0.15);border:2px solid rgba(232,160,32,0.3);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:800;color:#e8a020;}
 .acct-name{font-size:1.75rem;font-weight:800;color:#fff;margin-bottom:2px;}
-.acct-sub{font-size:13px;color:rgba(232,237,245,0.45);}
+.acct-sub{font-size:13px;color:rgba(232,237,245,0.45);overflow-wrap:anywhere;}
 .acct-badges{display:flex;gap:.5rem;margin-top:.5rem;flex-wrap:wrap;}
 .badge{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:700;padding:3px 10px;border-radius:4px;letter-spacing:.3px;}
 .badge-green{background:rgba(29,158,117,0.15);border:1px solid rgba(29,158,117,0.3);color:#1d9e75;}
@@ -126,6 +127,7 @@ footer{border-top:1px solid rgba(255,255,255,0.07);padding:1.5rem 3rem;display:f
 
 @media(max-width:768px){
   nav{padding:0 1.25rem;}
+  .acct-avatar{flex-shrink:0;}
   .acct-hero{padding:2rem 1.25rem;}
   .tabs-inner{padding:0 1.25rem;}
   .content{padding:1.5rem 1.25rem;}
@@ -133,6 +135,7 @@ footer{border-top:1px solid rgba(255,255,255,0.07);padding:1.5rem 3rem;display:f
   .fg.full{grid-column:1;}
   footer{flex-direction:column;padding:1.25rem;text-align:center;}
 }
+@media(max-width:600px){.nav-user{display:none;}.nav-logout{white-space:nowrap;}.nav-right{margin-left:12px;}.card{padding:1.25rem;}.sticker{max-width:100%;}}
 </style>
 </head>
 <body>
@@ -231,7 +234,7 @@ footer{border-top:1px solid rgba(255,255,255,0.07);padding:1.5rem 3rem;display:f
       <div class="card-hd">
         <div>
           <div class="card-title">Your sticker</div>
-          <div class="card-sub">Currently active</div>
+          <div class="card-sub">Preview of your saved details</div>
         </div>
         <a href="#" class="card-action" onclick="showTab('vehicle',document.querySelectorAll('.tab-btn')[2]);return false;">Update details</a>
       </div>
@@ -423,20 +426,54 @@ let accountData = null;
 
 // ── Init ─────────────────────────────────────────────────────────────────────
 let initDone = false;
+let accountEpoch = 0;
+let accountIdentity = null;
+function clearAccountView() {
+  accountEpoch++;
+  initDone = false;
+  currentUser = accountData = null;
+  document.querySelectorAll('nav,.acct-hero,.tabs-bar,.content').forEach(el => { el.style.visibility = 'hidden'; });
+  document.querySelectorAll('input,select').forEach(el => { el.value = ''; if (el.type === 'checkbox') el.checked = false; });
+  document.querySelectorAll('[id^="nav-"],[id^="hero-"],[id^="stat-"],[id^="dash-days-"],[id^="s-"]').forEach(el => { el.textContent = '—'; });
+  document.getElementById('sticker-vehicle-list').replaceChildren();
+  document.getElementById('pm-current').textContent = 'Loading…';
+  document.getElementById('pm-form').style.display = 'none';
+  document.getElementById('pm-update-btn').style.display = 'inline-block';
+  if(cardElement){cardElement.destroy();cardElement=null;stripeElements=null;}
+  document.querySelectorAll('.alert').forEach(el => { el.textContent = ''; el.classList.remove('show'); });
+  document.querySelectorAll('.save-msg').forEach(el => { el.classList.remove('show'); });
+  document.getElementById('sms-feedback').textContent = '';
+  document.getElementById('billing-feedback').textContent = '';
+  document.getElementById('loading').textContent = 'Loading your account…';
+  document.getElementById('loading').style.display = 'flex';
+  document.getElementById('recovery-overlay').style.display = 'none';
+}
 
 async function initAccountPage(session) {
   if (initDone) return;
+  const epoch = accountEpoch;
   initDone = true;
   currentUser = session.user;
   initDropdowns();
-  if(!await loadAccount(session.access_token)){initDone=false;return;}
-  await loadPaymentMethod(session.access_token);
+  if(!await loadAccount(session.access_token, epoch)){if(epoch===accountEpoch)initDone=false;return;}
+  await loadPaymentMethod(session.access_token, epoch);
+  if(epoch!==accountEpoch)return;
+  document.querySelectorAll('nav,.acct-hero,.tabs-bar,.content').forEach(el => { el.style.visibility = ''; });
   document.getElementById('loading').style.display = 'none';
 }
 
 // Listen for auth state changes — handles magic links, password recovery,
 // and session restoration after redirects from Stripe/email links.
-sb.auth.onAuthStateChange((event, session) => {setTimeout(async()=>{
+sb.auth.onAuthStateChange((event, session) => {
+  const identity = session?.user?.id || session?.user?.email || null;
+  if(identity!==accountIdentity || event==='SIGNED_OUT' || event==='PASSWORD_RECOVERY'){
+    clearAccountView();
+    accountIdentity=identity;
+  }
+  const eventEpoch=accountEpoch;
+  setTimeout(async()=>{
+  if(eventEpoch!==accountEpoch)return;
+  if(event==='SIGNED_OUT'){window.location.href='/login.html';return;}
   if (event === 'PASSWORD_RECOVERY') {
     // User clicked a "reset password" email link — show the set-password form
     document.getElementById('loading').style.display = 'none';
@@ -454,8 +491,10 @@ sb.auth.onAuthStateChange((event, session) => {setTimeout(async()=>{
       // Give Supabase a moment to process any auth tokens in the URL
       // (magic link / recovery / payment redirect) before bouncing to login.
       setTimeout(async () => {
+        if(eventEpoch!==accountEpoch)return;
         if (initDone) return;
         const { data: { session: retrySession } } = await sb.auth.getSession();
+        if(eventEpoch!==accountEpoch)return;
         if (retrySession) {
           await initAccountPage(retrySession);
         } else if (document.getElementById('recovery-overlay').style.display !== 'flex') {
@@ -481,6 +520,8 @@ async function setNewPassword() {
   const { error } = await sb.auth.updateUser({ password: newPw });
   if (error) { errEl.textContent = error.message; errEl.style.display = 'block'; return; }
 
+  document.getElementById('recovery-pw-new').value = '';
+  document.getElementById('recovery-pw-confirm').value = '';
   okEl.textContent = '✓ Password updated! Loading your account…';
   okEl.style.display = 'block';
 
@@ -492,16 +533,19 @@ async function setNewPassword() {
   }, 1200);
 }
 
-async function loadAccount(token) {
+async function loadAccount(token, epoch = accountEpoch) {
   try {
     const res = await fetch(BACKEND + '/account/me', {
       headers: { 'Authorization': 'Bearer ' + token }
     });
-    if (!res.ok) throw new Error('Failed to load');
-    accountData = await res.json();
+    if (!res.ok) { if((res.status===401 || res.status===403)&&epoch===accountEpoch){clearAccountView();window.location.href='/login.html';} throw new Error('Failed to load'); }
+    const data = await res.json();
+    if(epoch!==accountEpoch)return false;
+    accountData = data;
     populateUI(accountData);
     return true;
   } catch(e) {
+    if(epoch!==accountEpoch)return false;
     console.error(e);
     document.getElementById('loading').textContent = 'Could not load account. Please refresh.';
     return false;
@@ -604,7 +648,7 @@ function populateUI(d) {
   document.getElementById('s-state').textContent = v.state || '—';
   document.getElementById('s-rego').textContent  = fmtStickerDate(v.rego_day, v.rego_month);
   document.getElementById('s-lic').textContent   = fmtStickerDate(v.lic_day, v.lic_month, v.lic_year);
-  document.getElementById('s-order').textContent = d.id ? 'RM-' + String(d.id).slice(-5).toUpperCase() : '—';
+  document.getElementById('s-order').textContent = v.packing_reference || 'Reference pending';
 
   // If the account has more than one vehicle, show which one the sticker
   // preview/stats above relate to, and a note to check the other vehicles
@@ -1000,8 +1044,9 @@ async function logout() {
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 async function refreshAccount() {
+  const epoch=accountEpoch;
   const { data: { session } } = await sb.auth.getSession();
-  if (session) await loadAccount(session.access_token);
+  if (session && epoch===accountEpoch) await loadAccount(session.access_token,epoch);
 }
 
 function showAlert(prefix, type, msg) {
@@ -1019,13 +1064,14 @@ function hideAlerts(prefix) {
 }
 
 // ── Payment method ───────────────────────────────────────────────────────────
-async function loadPaymentMethod(token) {
+async function loadPaymentMethod(token, epoch = accountEpoch) {
   const display = document.getElementById('pm-current');
   try {
     const res = await fetch(BACKEND + '/account/payment-method', {
       headers: { 'Authorization': 'Bearer ' + token }
     });
     const data = await res.json();
+    if(epoch!==accountEpoch)return;
 
     if (data.hasCard) {
       const brand = (data.brand || 'card').charAt(0).toUpperCase() + (data.brand || 'card').slice(1);
@@ -1035,6 +1081,7 @@ async function loadPaymentMethod(token) {
       display.innerHTML = '<span style="color:rgba(232,237,245,0.4);">No payment method on file.</span>';
     }
   } catch (e) {
+    if(epoch!==accountEpoch)return;
     display.innerHTML = '<span style="color:rgba(232,237,245,0.4);">Could not load payment method.</span>';
   }
 }

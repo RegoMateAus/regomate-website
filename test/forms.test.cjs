@@ -36,7 +36,7 @@ test('an account API failure keeps a visible error and permits a later retry',as
 test('dispatch shows the shared reference safely and requires physical confirmation before posting',async()=>{
  const requests=[];let confirmed=false,posted=false,allow=false;
  const dom=page('admin',w=>{
-  w.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{access_token:'synthetic'}}})}})};
+  w.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{access_token:'synthetic'}}}),onAuthStateChange:()=>{}}})};
   w.confirm=()=>allow;
   w.fetch=async(url,options={})=>{
    requests.push({url,...options});

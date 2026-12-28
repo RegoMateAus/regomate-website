@@ -1,0 +1,42 @@
+'use strict';
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{JSDOM}=require('jsdom');
+const dist=path.resolve(__dirname,'../dist');
+function page(name,configure){
+ const dom=new JSDOM(fs.readFileSync(path.join(dist,name+'.html'),'utf8'),{url:'https://preview.example.test/'+name,runScripts:'outside-only'});
+ const w=dom.window;w.RM_CONFIG={apiUrl:'https://api.example.test',supabaseUrl:'https://db.example.test',supabaseKey:'synthetic',stripeKey:'',isPreview:true};w.HTMLElement.prototype.scrollIntoView=()=>{};configure(w);
+ new vm.Script(fs.readFileSync(path.join(dist,'assets',name+'.js'),'utf8')).runInContext(dom.getInternalVMContext());return dom;
+}
+test('account preview uses the saved packing reference in full and shows pending when it is absent',async()=>{
+ for(const reference of ['RM-12345678901234567890',null]){
+  let callback,scheduled;const data={id:'account-ABCDE',first_name:'Alpha',last_name:'Example',plan:'starter',status:'active',vehicles:[{id:'vehicle',plate:'ABC123',state:'QLD',rego_day:31,rego_month:'7',rego_period:12,lic_day:28,lic_month:'2',lic_year:2030,is_primary:true,packing_reference:reference}],orders:[]};
+  const dom=page('account',w=>{w.supabase={createClient:()=>({auth:{onAuthStateChange:fn=>{callback=fn;}}})};w.setTimeout=fn=>{scheduled=fn;return 1;};w.fetch=async url=>({ok:true,json:async()=>url.endsWith('/account/me')?data:{hasCard:false}});});
+  try{callback('SIGNED_IN',{access_token:'synthetic',user:{email:'owner@example.test'}});await scheduled();assert.equal(dom.window.document.getElementById('s-order').textContent,reference||'Reference pending');assert.equal(dom.window.document.getElementById('s-order').textContent.includes('ABCDE'),false);}finally{dom.window.close();}
+ }
+});
+test('an account identity change clears the old customer and loads the new customer',async()=>{
+ let callback;const scheduled=[];
+ const dom=page('account',w=>{w.supabase={createClient:()=>({auth:{onAuthStateChange:fn=>{callback=fn;}}})};w.setTimeout=fn=>{scheduled.push(fn);return 1;};w.fetch=async(url,options)=>({ok:true,json:async()=>url.endsWith('/account/me')?{first_name:options.headers.Authorization.endsWith('alpha')?'Alpha':'Beta',vehicles:[],orders:[]}:{hasCard:false}});});
+ try{const d=dom.window.document;callback('SIGNED_IN',{access_token:'alpha',user:{id:'alpha',email:'alpha@example.invalid'}});await scheduled.shift()();assert.equal(d.getElementById('p-first').value,'Alpha');callback('SIGNED_IN',{access_token:'beta',user:{id:'beta',email:'beta@example.invalid'}});assert.equal(d.getElementById('p-first').value,'');assert.equal(d.getElementById('hero-email').textContent,'—');assert.equal(d.querySelector('.content').style.visibility,'hidden');await scheduled.shift()();assert.equal(d.getElementById('p-first').value,'Beta');assert.equal(d.getElementById('hero-email').textContent,'beta@example.invalid');assert.equal(d.querySelector('.content').style.visibility,'');}finally{dom.window.close();}
+});
+test('an account response started before sign-out cannot restore customer details',async()=>{
+ let callback,resolveResponse;const scheduled=[],response=new Promise(resolve=>{resolveResponse=resolve;});
+ const dom=page('account',w=>{w.supabase={createClient:()=>({auth:{onAuthStateChange:fn=>{callback=fn;}}})};w.setTimeout=fn=>{scheduled.push(fn);return 1;};w.fetch=async()=>response;});
+ try{callback('SIGNED_IN',{access_token:'alpha',user:{id:'alpha',email:'alpha@example.invalid'}});const pending=scheduled.shift()();callback('SIGNED_OUT',null);resolveResponse({ok:true,json:async()=>({first_name:'Must not return',vehicles:[],orders:[]})});await pending;const d=dom.window.document;assert.equal(d.getElementById('p-first').value,'');assert.equal(d.getElementById('hero-email').textContent,'—');assert.equal(d.querySelector('.content').style.visibility,'hidden');assert.equal(d.getElementById('loading').style.display,'flex');}finally{dom.window.close();}
+});
+test('administrator totals use server counts and order lists retain full saved references in a marked preview',async()=>{
+ const reference='RM-12345678901234567890';
+ const dom=page('admin',w=>{w.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{access_token:'synthetic'}}}),onAuthStateChange:()=>{}}})};w.fetch=async url=>({ok:true,json:async()=>url.endsWith('/dispatch')?{orders:[]}:{subscribers:[],vehicles:[],orders:[{id:'internal-order',match_code:reference,plan:'starter',amount:19.98,status:'fulfilled',email:'owner@example.test',created_at:'2026-01-01'}],smsLog:[],stats:{subscribers:501,active:400,orders:900,awaitingPrint:98,smsSent:777}}});});
+ try{await new Promise(setImmediate);const d=dom.window.document;assert.equal(d.getElementById('stat-subscribers').textContent,'501');assert.equal(d.getElementById('stat-orders').textContent,'900');assert.equal(d.getElementById('stat-unprinted').textContent,'98');assert.equal(d.getElementById('stat-sms').textContent,'777');assert.match(d.getElementById('recent-orders-body').textContent,new RegExp(reference));assert.match(d.getElementById('orders-body').textContent,new RegExp(reference));assert.equal(d.getElementById('env-badge').textContent,'TEST PREVIEW');}finally{dom.window.close();}
+});
+
+test('an administrator access failure clears old records and returns to sign-in',async()=>{
+ let denied=false;const data={subscribers:[],vehicles:[],orders:[{id:'private-old-record',amount:19.98,status:'paid'}],smsLog:[]};
+ const dom=page('admin',w=>{w.console.error=()=>{};w.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{access_token:'synthetic',user:{id:'admin'}}}}),onAuthStateChange:()=>{}}})};w.fetch=async url=>({ok:!denied,status:denied?403:200,json:async()=>denied?{error:'Administrator access required'}:url.endsWith('/dispatch')?{orders:[]}:data});});
+ try{await new Promise(setImmediate);const d=dom.window.document;assert.equal(d.getElementById('app').style.display,'block');assert.match(d.getElementById('orders-body').textContent,/private-old/);denied=true;d.querySelector('.btn-refresh').click();await new Promise(setImmediate);assert.equal(d.getElementById('app').style.display,'none');assert.equal(d.getElementById('login-screen').style.display,'flex');assert.equal(d.getElementById('orders-body').textContent,'');assert.equal(d.getElementById('recent-orders-body').textContent,'');assert.equal(d.getElementById('stat-orders').textContent,'—');assert.match(d.getElementById('login-error').textContent,/Administrator access required/);}finally{dom.window.close();}
+});
+
+test('a response started before sign-out cannot restore private administrator records',async()=>{
+ let authChanged,resolveResponse;const response=new Promise(resolve=>{resolveResponse=resolve;});
+ const dom=page('admin',w=>{w.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{access_token:'synthetic',user:{id:'admin'}}}}),onAuthStateChange:callback=>{authChanged=callback;}}})};w.fetch=async()=>response;});
+ try{await new Promise(setImmediate);authChanged('SIGNED_OUT',null);resolveResponse({ok:true,json:async()=>({subscribers:[],vehicles:[],orders:[{id:'must-not-return',amount:19.98,status:'paid'}],smsLog:[]})});await new Promise(setImmediate);const d=dom.window.document;assert.equal(d.getElementById('app').style.display,'none');assert.equal(d.getElementById('orders-body').textContent,'');assert.equal(d.getElementById('recent-orders-body').textContent,'');}finally{dom.window.close();}
+});
