@@ -11,7 +11,7 @@ npm test
 npm audit --audit-level=high
 ```
 
-The lockfile refresh on 12 December 2026 patches the compatible transitive dependencies. A targeted `css-what: 8.1.0` override removes the remaining selector-parser advisories in Cheerio's build graph; Cheerio currently pins an older major. Node 24 supports this module, the existing build/form tests pass, and the dependency-only change produced byte-identical output for all 30 public build files. Reassess the override when Cheerio updates its dependency range.
+The 28 December 2026 dependency refresh replaces Cheerio in the build and artifact checks with the existing pinned JSDOM 30.1.2 DOM library. This removes the affected domutils dependency graph and the old css-what override. JSDOM is a build dependency, not shipped browser code; its parse5 dependency is locked to 8.1.1. The maintainer's [domutils advisory](https://github.com/advisories/GHSA-42h4-gpjh-8xhf) states that Cheerio 1.2.0 cannot use the patched domutils major, and the [parse5 advisory](https://github.com/advisories/GHSA-wp8c-jm64-5g84) identifies 8.1.1 as patched. The build parses only allowlisted local source pages and never executes their scripts. Keep all generated form/security checks and the complete dependency audit enabled.
 
 Netlify must publish `dist`, using the committed `netlify.toml`. Never publish the repository root. The backend lives in the separate private `regomate-backend` repository.
 
