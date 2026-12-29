@@ -356,6 +356,18 @@ footer{border-top:1px solid rgba(255,255,255,0.07);padding:1.5rem 3rem;display:f
       <p>These switches stop reminders until you turn them on again. After renewing, update the recorded expiry dates in the Vehicle tab.</p>
       <button class="opt-out-btn" onclick="optOutAll()">Stop all SMS reminders</button>
     </div>
+    <div class="card">
+      <div class="card-hd"><div class="card-title">Restart after STOP</div></div>
+      <p>Signing up again or turning a switch on does not remove a phone's STOP request. Text START from that phone, then confirm your selected reminders here. Marketing stays off when you restart.</p>
+      <div class="fg"><label for="sms-resume-phone">Phone to restart</label><select id="sms-resume-phone" onchange="document.getElementById('sms-resume-consent').checked=false;updateSMSResume()"></select></div>
+      <p id="sms-delivery-status" role="status" aria-live="polite"></p>
+      <p id="sms-start-instructions"></p>
+      <p><a id="sms-start-link" hidden>Text START to RegoMate</a></p>
+      <p><button class="card-action" onclick="refreshSMSStatus()">Refresh SMS status</button></p>
+      <label><input type="checkbox" id="sms-resume-consent" onchange="updateSMSResume()"> I want this phone to receive the rego and licence reminders I selected above.</label>
+      <p><button class="card-action" id="sms-resume-button" onclick="resumeSMS()" disabled>Confirm selected reminders</button></p>
+      <p>Confirm within 15 minutes of texting START. Only this account's vehicles using the selected phone are restarted. Earlier queued messages are not resent. <a href="/contact.html">Contact support</a> if you need help.</p>
+    </div>
   </div>
 
   <!-- SECURITY -->
@@ -443,6 +455,12 @@ function clearAccountView() {
   document.querySelectorAll('.alert').forEach(el => { el.textContent = ''; el.classList.remove('show'); });
   document.querySelectorAll('.save-msg').forEach(el => { el.classList.remove('show'); });
   document.getElementById('sms-feedback').textContent = '';
+  document.getElementById('sms-resume-phone').replaceChildren();
+  document.getElementById('sms-resume-button').disabled=true;
+  document.getElementById('sms-start-link').hidden=true;
+  document.getElementById('sms-start-link').removeAttribute('href');
+  document.getElementById('sms-delivery-status').textContent='';
+  document.getElementById('sms-start-instructions').textContent='';
   document.getElementById('billing-feedback').textContent = '';
   document.getElementById('loading').textContent = 'Loading your account…';
   document.getElementById('loading').style.display = 'flex';
@@ -684,7 +702,15 @@ function populateUI(d) {
   // SMS toggles
   document.getElementById('sms-rego').checked      = d.sms_rego      !== false;
   document.getElementById('sms-lic').checked       = d.sms_licence   !== false;
-  document.getElementById('sms-marketing').checked = d.sms_marketing !== false;
+  document.getElementById('sms-marketing').checked = d.sms_marketing === true;
+  const phoneSelect=document.getElementById('sms-resume-phone'),previousPhone=phoneSelect.value;
+  phoneSelect.replaceChildren();
+  for(const phone of (d.smsStatus?.phones||[])){
+    const option=document.createElement('option');option.value=phone.mobile;option.textContent=phone.mobile;phoneSelect.append(option);
+  }
+  if([...phoneSelect.options].some(option=>option.value===previousPhone))phoneSelect.value=previousPhone;
+  if(previousPhone!==phoneSelect.value)document.getElementById('sms-resume-consent').checked=false;
+  updateSMSResume();
 
   // Update your Sticker tab
   renderStickerTab(d);
@@ -987,8 +1013,11 @@ async function saveVehicle() {
 
 // ── Save SMS ──────────────────────────────────────────────────────────────────
 async function saveSMS() {
+  const epoch=accountEpoch;
   try {
     const { data: { session } } = await sb.auth.getSession();
+    if(epoch!==accountEpoch||!session)return;
+    if(!session.user||(session.user.id||session.user.email)!==(currentUser?.id||currentUser?.email))throw new Error('Your sign-in changed. Refresh your account.');
     const response=await fetch(BACKEND + '/account/sms', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + session.access_token },
@@ -999,8 +1028,35 @@ async function saveSMS() {
       })
     });
     if(!response.ok)throw new Error((await response.json()).error||'SMS preferences could not be saved');
-    document.getElementById('sms-feedback').textContent='Preferences saved.';
-  } catch(e) {document.getElementById('sms-feedback').textContent=e.message;await refreshAccount();}
+    if(epoch!==accountEpoch)return;
+    await refreshAccount();if(epoch!==accountEpoch)return;
+    document.getElementById('sms-feedback').textContent=(accountData?.smsStatus?.phones||[]).some(phone=>phone.blocked)?'Preferences saved. A STOP request still pauses delivery; follow Restart after STOP below.':'Preferences saved.';
+  } catch(e) {if(epoch!==accountEpoch)return;document.getElementById('sms-feedback').textContent=e.message;await refreshAccount();}
+}
+
+function updateSMSResume(){
+  const state=accountData?.smsStatus,phone=state?.phones?.find(phone=>phone.mobile===document.getElementById('sms-resume-phone').value),sender=state?.sender;
+  const configured=state?.configured&&/^\+614\d{8}$/.test(sender||''),link=document.getElementById('sms-start-link');
+  link.hidden=!configured||!phone;if(!link.hidden)link.href='sms:'+sender+'?body=START';else link.removeAttribute('href');
+  document.getElementById('sms-start-instructions').textContent=configured?'From the selected phone, text START to '+sender+'. Wait for the reply, then refresh SMS status here.':'SMS restart is not configured yet. Contact support to restore reminders.';
+  document.getElementById('sms-delivery-status').textContent=!phone?'No phone status is available.':phone.blocked?'This phone is paused after STOP.':state.active===false?'An active account is required to restart reminders. Contact support if you need help.':phone.startVerified?'START verified. Confirm your selected reminders within 15 minutes.':'A recent START has not been verified. Saved switches alone do not confirm SMS delivery.';
+  document.getElementById('sms-resume-button').disabled=!(configured&&phone?.canResume&&document.getElementById('sms-resume-consent').checked&&(document.getElementById('sms-rego').checked||document.getElementById('sms-lic').checked));
+}
+async function refreshSMSStatus(){const epoch=accountEpoch;try{await refreshAccount();if(epoch===accountEpoch)updateSMSResume();}catch(e){if(epoch===accountEpoch)document.getElementById('sms-feedback').textContent=e.message;}}
+async function resumeSMS(){
+  const epoch=accountEpoch,phone=accountData?.smsStatus?.phones?.find(phone=>phone.mobile===document.getElementById('sms-resume-phone').value),button=document.getElementById('sms-resume-button');
+  if(button.disabled||!phone)return;
+  const choices={vehicleId:phone.vehicleId,consent:document.getElementById('sms-resume-consent').checked,sms_rego:document.getElementById('sms-rego').checked,sms_licence:document.getElementById('sms-lic').checked};
+  button.disabled=true;
+  try{
+    const {data:{session}}=await sb.auth.getSession();if(epoch!==accountEpoch||!session)return;
+    if(!session.user||(session.user.id||session.user.email)!==(currentUser?.id||currentUser?.email))throw new Error('Your sign-in changed. Refresh your account.');
+    const response=await fetch(BACKEND+'/account/sms-resume',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify(choices)}),result=await response.json();
+    if(epoch!==accountEpoch)return;if(!response.ok)throw new Error(result.error||'Reminders could not be restarted');
+    document.getElementById('sms-resume-consent').checked=false;await refreshAccount();if(epoch!==accountEpoch)return;
+    document.getElementById('sms-feedback').textContent=result.message;
+  }catch(e){if(epoch===accountEpoch)document.getElementById('sms-feedback').textContent=e.message;}
+  finally{if(epoch===accountEpoch)updateSMSResume();}
 }
 
 function optOutAll() {
