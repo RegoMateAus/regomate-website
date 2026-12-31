@@ -103,6 +103,9 @@ select option{background:#1a2d4a;}
 .toggle-slider{position:absolute;inset:0;background:rgba(255,255,255,0.1);border:1px solid rgba(255,255,255,0.15);border-radius:24px;transition:all .25s;}
 .toggle-slider::before{content:"";position:absolute;width:18px;height:18px;left:2px;top:2px;background:#fff;border-radius:50%;transition:transform .25s;opacity:.5;}
 .toggle input:checked + .toggle-slider{background:#e8a020;border-color:#e8a020;}
+.sms-resume-choice{display:flex;align-items:flex-start;gap:.65rem;margin:1rem 0;font-size:14px;line-height:1.5;font-weight:400;letter-spacing:0;text-transform:none;color:#e8edf5;cursor:pointer;}
+.sms-resume-choice input[type="checkbox"]{width:20px;height:20px;flex:0 0 20px;padding:0;margin:1px 0 0;-webkit-appearance:checkbox;appearance:auto;accent-color:#e8a020;}
+.sms-resume-choice input:focus-visible{outline:2px solid #e8a020;outline-offset:3px;}
 .toggle input:checked + .toggle-slider::before{transform:translateX(20px);opacity:1;}
 .opt-out-btn{width:100%;background:rgba(226,75,74,0.08);border:1px solid rgba(226,75,74,0.25);color:#e24b4a;padding:11px;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;transition:all .2s;margin-top:1rem;}
 .opt-out-btn:hover{background:rgba(226,75,74,0.15);}
@@ -364,7 +367,7 @@ footer{border-top:1px solid rgba(255,255,255,0.07);padding:1.5rem 3rem;display:f
       <p id="sms-start-instructions"></p>
       <p><a id="sms-start-link" hidden>Text START to RegoMate</a></p>
       <p><button class="card-action" onclick="refreshSMSStatus()">Refresh SMS status</button></p>
-      <label><input type="checkbox" id="sms-resume-consent" onchange="updateSMSResume()"> I want this phone to receive the rego and licence reminders I selected above.</label>
+      <label class="sms-resume-choice"><input type="checkbox" id="sms-resume-consent" onchange="updateSMSResume()"> I want this phone to receive the rego and licence reminders I selected above.</label>
       <p><button class="card-action" id="sms-resume-button" onclick="resumeSMS()" disabled>Confirm selected reminders</button></p>
       <p>Confirm within 15 minutes of texting START. Only this account's vehicles using the selected phone are restarted. Earlier queued messages are not resent. <a href="/contact.html">Contact support</a> if you need help.</p>
     </div>
