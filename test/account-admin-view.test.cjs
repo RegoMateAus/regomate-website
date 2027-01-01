@@ -49,6 +49,31 @@ test('a resumption response after sign-out cannot restore phone status or privat
   assert.equal(d.getElementById('sms-feedback').textContent,'');assert.equal(d.getElementById('sms-resume-phone').options.length,0);assert.equal(d.getElementById('sms-start-link').hidden,true);assert.equal(d.getElementById('sms-resume-button').disabled,true);
  }finally{dom.window.close();}
 });
+function billingPage({decline=false,defer=false}={}){
+ let changed,scheduled,resolveSetup,confirmRequests=0,saved=false;const data={first_name:'Billing',vehicles:[],orders:[]},card={mount(){},clear(){},destroy(){}};
+ const pending=defer?new Promise(resolve=>{resolveSetup=resolve;}):null;
+ const dom=page('account',w=>{w.RM_CONFIG.stripeKey='pk_test_synthetic';w.Stripe=()=>({elements:()=>({create:()=>card}),confirmCardSetup:async()=>pending|| (decline?{error:{message:'Your card was declined.'}}:{setupIntent:{id:'seti_verified'}})});w.supabase={createClient:()=>({auth:{onAuthStateChange:fn=>{changed=fn;},getSession:async()=>({data:{session:{access_token:'synthetic',user:{id:'owner',email:'owner@example.test'}}}})}})};w.setTimeout=fn=>{scheduled=fn;};w.fetch=async(url,options)=>{if(url.endsWith('/setup-intent'))return {ok:true,json:async()=>({clientSecret:'synthetic_setup_secret'})};if(url.endsWith('/confirm-payment-method')){confirmRequests++;saved=true;assert.deepEqual(JSON.parse(options.body),{setupIntentId:'seti_verified'});return {ok:true,json:async()=>({success:true})};}return {ok:true,json:async()=>url.endsWith('/account/me')?data:saved?{hasCard:true,brand:'visa',last4:'4242',expMonth:12,expYear:2034}:{hasCard:false}};};});
+ return {dom,init:async()=>{changed('SIGNED_IN',{access_token:'synthetic',user:{id:'owner',email:'owner@example.test'}});await scheduled();dom.window.document.getElementById('pm-update-btn').click();},saveCard:async()=>{dom.window.document.getElementById('pm-save-btn').click();for(let n=0;n<5;n++)await new Promise(setImmediate);},signOut:()=>changed('SIGNED_OUT',null),resolveSetup:()=>resolveSetup({setupIntent:{id:'seti_verified'}}),confirmRequests:()=>confirmRequests};
+}
+
+test('a saved card leaves a visible success message and refreshes the displayed card',async()=>{
+ const fixture=billingPage();try{await fixture.init();await fixture.saveCard();const d=fixture.dom.window.document;assert.equal(fixture.confirmRequests(),1);assert.equal(d.getElementById('pm-form').style.display,'none');assert.equal(d.getElementById('pm-success').classList.contains('show'),true);assert.match(d.getElementById('pm-current').textContent,/Visa ending in 4242/);}finally{fixture.dom.window.close();}
+});
+
+test('a declined replacement card stays editable and is never saved as the default',async()=>{
+ const fixture=billingPage({decline:true});try{await fixture.init();await fixture.saveCard();const d=fixture.dom.window.document;assert.equal(fixture.confirmRequests(),0);assert.equal(d.getElementById('pm-form').style.display,'block');assert.equal(d.getElementById('pm-error').classList.contains('show'),true);assert.match(d.getElementById('pm-error').textContent,/declined/);assert.equal(d.getElementById('pm-success').classList.contains('show'),false);assert.equal(d.getElementById('pm-save-btn').disabled,false);}finally{fixture.dom.window.close();}
+});
+
+test('a card setup finishing after sign-out cannot save or restore private billing feedback',async()=>{
+ const fixture=billingPage({defer:true});try{await fixture.init();const pending=fixture.saveCard();for(let n=0;n<3;n++)await new Promise(setImmediate);fixture.signOut();fixture.resolveSetup();await pending;for(let n=0;n<4;n++)await new Promise(setImmediate);const d=fixture.dom.window.document;assert.equal(fixture.confirmRequests(),0);assert.equal(d.getElementById('pm-success').textContent,'');assert.equal(d.getElementById('pm-error').textContent,'');assert.equal(d.getElementById('pm-current').textContent,'Loading…');assert.equal(d.getElementById('pm-save-btn').disabled,false);}finally{fixture.dom.window.close();}
+});
+
+test('a cancellation reply after sign-out cannot restore private billing feedback',async()=>{
+ let changed,scheduled,resolveCancel;const pending=new Promise(resolve=>{resolveCancel=resolve;});
+ const dom=page('account',w=>{w.confirm=()=>true;w.supabase={createClient:()=>({auth:{onAuthStateChange:fn=>{changed=fn;},getSession:async()=>({data:{session:{access_token:'synthetic',user:{id:'owner',email:'owner@example.test'}}}})}})};w.setTimeout=fn=>{scheduled=fn;};w.fetch=async url=>url.endsWith('/cancel-renewal')?pending:{ok:true,json:async()=>url.endsWith('/account/me')?{first_name:'Owner',vehicles:[],orders:[]}:{hasCard:false}};});
+ try{changed('SIGNED_IN',{access_token:'synthetic',user:{id:'owner',email:'owner@example.test'}});await scheduled();const d=dom.window.document;[...d.querySelectorAll('button')].find(b=>b.textContent==='Cancel annual renewal').click();await new Promise(setImmediate);changed('SIGNED_OUT',null);resolveCancel({ok:true,json:async()=>({message:'Private cancellation result must not return'})});for(let n=0;n<4;n++)await new Promise(setImmediate);assert.equal(d.getElementById('billing-feedback').textContent,'');}finally{dom.window.close();}
+});
+
 test('administrator totals use server counts and order lists retain full saved references in a marked preview',async()=>{
  const reference='RM-12345678901234567890';
  const dom=page('admin',w=>{w.supabase={createClient:()=>({auth:{getSession:async()=>({data:{session:{access_token:'synthetic',user:{id:'owner',email:'owner@example.test'}}}}),onAuthStateChange:()=>{}}})};w.fetch=async url=>({ok:true,json:async()=>url.endsWith('/dispatch')?{orders:[]}:{subscribers:[],vehicles:[],orders:[{id:'internal-order',match_code:reference,plan:'starter',amount:19.98,status:'fulfilled',email:'owner@example.test',created_at:'2026-01-01'}],smsLog:[],stats:{subscribers:501,active:400,orders:900,awaitingPrint:98,smsSent:777}}});});

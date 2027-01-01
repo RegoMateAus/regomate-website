@@ -454,6 +454,8 @@ function clearAccountView() {
   document.getElementById('pm-current').textContent = 'Loading…';
   document.getElementById('pm-form').style.display = 'none';
   document.getElementById('pm-update-btn').style.display = 'inline-block';
+  document.getElementById('pm-save-btn').disabled = false;
+  document.getElementById('pm-save-btn').textContent = 'Save card';
   if(cardElement){cardElement.destroy();cardElement=null;stripeElements=null;}
   document.querySelectorAll('.alert').forEach(el => { el.textContent = ''; el.classList.remove('show'); });
   document.querySelectorAll('.save-msg').forEach(el => { el.classList.remove('show'); });
@@ -1094,7 +1096,20 @@ async function changePassword() {
 
 // ── Replacement sticker ───────────────────────────────────────────────────────
 function orderReplacement(){const v=(accountData.vehicles||[]).find(x=>x.is_primary)||accountData.vehicles?.[0];if(v){showTab('sticker',document.querySelectorAll('.tab-btn')[3]);openStickerForm(v.id,'replacement');}}
-async function cancelRenewal(){if(!confirm('Cancel automatic annual renewal? Your current paid service continues.'))return;try{const {data:{session}}=await sb.auth.getSession();const res=await fetch(BACKEND+'/account/cancel-renewal',{method:'POST',headers:{Authorization:'Bearer '+session.access_token}});const result=await res.json();if(!res.ok)throw new Error(result.error);document.getElementById('billing-feedback').textContent=result.message;}catch(e){document.getElementById('billing-feedback').textContent=e.message;}}
+async function cancelRenewal(){
+  const epoch=accountEpoch;
+  if(!confirm('Cancel automatic annual renewal? Your current paid service continues.'))return;
+  try{
+    const {data:{session}}=await sb.auth.getSession();
+    if(epoch!==accountEpoch)return;
+    if(!session?.access_token||session.user?.id!==currentUser?.id)throw new Error('Please sign in again before changing renewal.');
+    const res=await fetch(BACKEND+'/account/cancel-renewal',{method:'POST',headers:{Authorization:'Bearer '+session.access_token}});
+    const result=await res.json();
+    if(epoch!==accountEpoch)return;
+    if(!res.ok)throw new Error(result.error);
+    document.getElementById('billing-feedback').textContent=result.message;
+  }catch(e){if(epoch===accountEpoch)document.getElementById('billing-feedback').textContent=e.message;}
+}
 // ── Logout ────────────────────────────────────────────────────────────────────
 async function logout() {
   await sb.auth.signOut();
@@ -1173,6 +1188,7 @@ function closePaymentForm() {
 }
 
 async function savePaymentMethod() {
+  const epoch = accountEpoch;
   const btn = document.getElementById('pm-save-btn');
   hideAlerts('pm');
   btn.disabled = true;
@@ -1180,6 +1196,8 @@ async function savePaymentMethod() {
 
   try {
     const { data: { session } } = await sb.auth.getSession();
+    if (epoch !== accountEpoch) return;
+    if (!session?.access_token || session.user?.id !== currentUser?.id) throw new Error('Please sign in again before updating your card.');
 
     // 1. Create a SetupIntent on the backend
     const siRes = await fetch(BACKEND + '/account/setup-intent', {
@@ -1187,12 +1205,14 @@ async function savePaymentMethod() {
       headers: { 'Authorization': 'Bearer ' + session.access_token }
     });
     const siData = await siRes.json();
+    if (epoch !== accountEpoch) return;
     if (!siRes.ok) throw new Error(siData.error || 'Could not start update');
 
     // 2. Confirm the card details with Stripe.js (card never touches our server)
     const { setupIntent, error } = await stripeClient.confirmCardSetup(siData.clientSecret, {
       payment_method: { card: cardElement }
     });
+    if (epoch !== accountEpoch) return;
 
     if (error) throw new Error(error.message);
 
@@ -1206,20 +1226,24 @@ async function savePaymentMethod() {
       body: JSON.stringify({ setupIntentId: setupIntent.id })
     });
     const confirmData = await confirmRes.json();
+    if (epoch !== accountEpoch) return;
     if (!confirmRes.ok) throw new Error(confirmData.error || 'Could not save card');
 
-    showAlert('pm', 'success', '✓ Payment method updated successfully.');
     closePaymentForm();
-    await loadPaymentMethod(session.access_token);
+    showAlert('pm', 'success', '✓ Payment method updated successfully.');
+    await loadPaymentMethod(session.access_token, epoch);
+    if (epoch !== accountEpoch) return;
 
     // Reset card element for next time
     cardElement.clear();
 
   } catch (e) {
-    showAlert('pm', 'error', e.message || 'Something went wrong. Please try again.');
+    if (epoch === accountEpoch) showAlert('pm', 'error', e.message || 'Something went wrong. Please try again.');
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'Save card';
+    if (epoch === accountEpoch) {
+      btn.disabled = false;
+      btn.textContent = 'Save card';
+    }
   }
 }
 </script>
